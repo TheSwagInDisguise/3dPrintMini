@@ -17,6 +17,9 @@ struct PrinterState {
   int32_t snow[2] = {-1, -1};  // new style, per nozzle: AMS << 8 | tray
   void setSpool(int unit, int tray, const char *rgba);
   bool filament(uint16_t &color) const;   // false = not known
+  // The colour this print last used. Printers unload at the end and during colour changes.
+  uint16_t printColor = 0;
+  bool printColorKnown = false;
   int stage = -1;            // stg_cur: heating, levelling, why it paused...
   uint32_t error = 0;        // print_error, kept while paused or failed
   int humidity = 0;          // dampest AMS in %, 0 = not reported

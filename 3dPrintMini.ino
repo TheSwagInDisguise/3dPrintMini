@@ -41,6 +41,10 @@ struct Login { uint32_t magic; char user[33], pass[65]; uint32_t crc; } login;
 static const uint32_t LOGIN_MAGIC = 0x424D4C31;
 struct Extra { uint32_t magic; uint8_t pulse, wake, keepDone, clock12; uint32_t crc; } extra;
 static const uint32_t EXTRA_MAGIC = 0x424D5831;
+// Minutes each result stays on screen before going back to idle.
+static const uint16_t FOREVER = 0xFFFF;
+struct Stay { uint32_t magic; uint16_t done, failed, cancelled, spare; uint32_t crc; } stay;
+static const uint32_t STAY_MAGIC = 0x424D5431;
 
 Adafruit_ST7789 tft(-1, PIN_DC, PIN_RST);
 ESP8266WebServer web(80);
@@ -97,14 +101,17 @@ void applyScreen() {
 }
 
 uint32_t cfgCrc() { return crc32(&cfg, offsetof(Config, crc)); }
+uint32_t stayCrc() { return crc32(&stay, offsetof(Stay, crc)); }
 uint32_t extraCrc() { return crc32(&extra, offsetof(Extra, crc)); }
 uint32_t loginCrc() { return crc32(&login, offsetof(Login, crc)); }
 void loadConfig() {
-  EEPROM.begin(sizeof cfg + sizeof login + sizeof extra);
+  EEPROM.begin(sizeof cfg + sizeof login + sizeof extra + sizeof stay);
   EEPROM.get(0, cfg);
   EEPROM.get(sizeof cfg, login);
   EEPROM.get(sizeof cfg + sizeof login, extra);
   if (extra.magic != EXTRA_MAGIC || extra.crc != extraCrc()) extra = {EXTRA_MAGIC, 1, 1, 0, 0, 0};
+  EEPROM.get(sizeof cfg + sizeof login + sizeof extra, stay);
+  if (stay.magic != STAY_MAGIC || stay.crc != stayCrc()) stay = {STAY_MAGIC, extra.keepDone ? FOREVER : (uint16_t)30, 5, 5, 0, 0};   // keepDone: v6 option
   if (login.magic != LOGIN_MAGIC || login.crc != loginCrc()) {
     memset(&login, 0, sizeof login);
     login.magic = LOGIN_MAGIC;
@@ -127,6 +134,8 @@ void saveConfig() {
   EEPROM.put(sizeof cfg, login);
   extra.crc = extraCrc();
   EEPROM.put(sizeof cfg + sizeof login, extra);
+  stay.crc = stayCrc();
+  EEPROM.put(sizeof cfg + sizeof login + sizeof extra, stay);
   EEPROM.commit();
 }
 
@@ -155,6 +164,19 @@ void field(String &h, const __FlashStringHelper *label, const char *name, const 
 }
 void check(String &h, const __FlashStringHelper *label, const char *name, bool on) {
   h += F("<label><input type=checkbox name="); h += name; if (on) h += F(" checked"); h += '>'; h += label; h += F("</label>");
+}
+void stayField(String &h, const __FlashStringHelper *label, const char *name, uint16_t val) {
+  static const uint16_t choices[] = {0, 1, 2, 5, 10, 15, 30, 60, 120, 240, 480, FOREVER};
+  h += F("<label for="); h += name; h += '>'; h += label; h += F("</label><select id="); h += name; h += F(" name="); h += name; h += '>';
+  for (uint16_t m : choices) {
+    h += F("<option value="); h += m; if (m == val) h += F(" selected"); h += '>';
+    if (!m) h += F("Don't show it");
+    else if (m == FOREVER) h += F("Until the next print");
+    else if (m < 60) { h += m; h += m == 1 ? F(" minute") : F(" minutes"); }
+    else { h += m / 60; h += m == 60 ? F(" hour") : F(" hours"); }
+    h += F("</option>");
+  }
+  h += F("</select>");
 }
 struct Zone { const char *name, *tz; };
 static const Zone zones[] = {
@@ -203,10 +225,14 @@ void handleRoot() {
   field(h, F("Rotation (0-3 quarter turns)"), "rot", String(cfg.rotation), 1, "type=number min=0 max=3");
   check(h, F("Invert colours (untick if it looks like a negative)"), "inv", cfg.invert);
   check(h, F("Backlight is active-low (change if the screen stays dark)"), "bl", cfg.blLow);
+  h += F("<h2>How long results stay on screen</h2>");
+  stayField(h, F("Finished prints"), "sdone", stay.done);
+  stayField(h, F("Failed prints"), "sfail", stay.failed);
+  web.sendContent(h); h = "";
+  stayField(h, F("Prints you cancelled"), "scan", stay.cancelled);
   h += F("<h2>Alerts and clock</h2>");
   check(h, F("Pulse the screen when a print has a problem"), "pulse", extra.pulse);
   check(h, F("Wake from night dimming when a print ends or has a problem"), "wake", extra.wake);
-  check(h, F("Keep \"Finished\" on screen until the next print"), "keep", extra.keepDone);
   check(h, F("12-hour clock"), "h12", extra.clock12);
   h += F("<h2>Security</h2>");
   check(h, F("Ask for a login"), "lock", cfg.lock);
@@ -259,7 +285,9 @@ void handleSave() {
   cfg.lock = web.hasArg("lock");
   extra.pulse = web.hasArg("pulse");
   extra.wake = web.hasArg("wake");
-  extra.keepDone = web.hasArg("keep");
+  if (web.hasArg("sdone")) stay.done = web.arg("sdone").toInt();
+  if (web.hasArg("sfail")) stay.failed = web.arg("sfail").toInt();
+  if (web.hasArg("scan")) stay.cancelled = web.arg("scan").toInt();
   extra.clock12 = web.hasArg("h12");
   cfg.invert = web.hasArg("inv");
   cfg.blLow = web.hasArg("bl");
@@ -437,8 +465,8 @@ void loop() {
     if (!st.problem() || st.stale) alertAt = 0;
     if (!st.ended()) endedAt = 0, st.stale = false;
     else if (!endedAt) endedAt = millis() | 1;
-    else if (strcmp(st.gcode, "FAILED") && extra.keepDone) st.stale = false;
-    else if (millis() - endedAt > (strcmp(st.gcode, "FAILED") ? 1800000u : 300000u)) st.stale = true;   // idle again: 30 min after finishing, 5 after failing
+    uint32_t minutes = !strcmp(st.gcode, "FINISH") ? stay.done : st.cancelled ? stay.cancelled : stay.failed;
+    if (st.ended()) st.stale = minutes != FOREVER && (int32_t)(millis() - endedAt) >= (int32_t)(minutes * 60000) - 1;
     time_t t = time(nullptr);
     if (t < 1700000000) t = 0;               // internet time not received yet
     updateBrightness(t);

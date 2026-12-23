@@ -16,6 +16,7 @@ Turns a cheap GeekMagic SmallTV-Ultra desk clock into a live status screen for a
 - Animated printer, with the object growing in your actual filament colour
 - What the printer is doing ("Heating the bed") and why it stopped ("Filament ran out"), with a pulsing alert
 - Clock, date, AMS colours and humidity when idle
+- You choose how long finished, failed and cancelled prints stay on screen
 - Night dimming, optional login, and it finds the printer again if its IP address changes
 - Works over your own network and is read-only: no Bambu account, and it can't control the printer
 
@@ -34,7 +35,7 @@ No soldering or opening the case needed.
 
 1. **Check the model.** Open the clock's IP address in a browser. The bottom of the settings page should say `Model: SmallTV-Ultra`.
 2. **Save a way back.** Download the matching stock firmware from [GeekMagic](https://github.com/GeekMagicClock/smalltv-ultra) and unzip it.
-3. Download [`firmware/3dPrintMini-v6.bin`](firmware/3dPrintMini-v6.bin).
+3. Download [`firmware/3dPrintMini-v7.bin`](firmware/3dPrintMini-v7.bin).
 4. Open `http://<clock-ip>/update`, choose the file under **Firmware** (not FileSystem) and press **Update Firmware**. Keep the power on until it restarts.
 5. Join the Wi-Fi `3dPrintMini-Setup` (password `3dprintmini`) and open `http://192.168.4.1`.
 6. Enter your 2.4 GHz Wi-Fi, and the printer's IP address, LAN access code and serial number. All three are in the printer's own menus.

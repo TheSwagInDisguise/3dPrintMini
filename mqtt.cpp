@@ -199,6 +199,7 @@ bool BambuMqtt::parseReport(uint32_t len, PrinterState &st) {
   JsonObjectConst p = doc["print"];
   if (p.isNull() || p.size() == 0) return true;
   const char *s;
+  bool wasActive = st.active();
   if ((s = p["gcode_state"])) strlcpy(st.gcode, s, sizeof st.gcode);
   // 0300-400C and 0500-400E both mean "the task was cancelled".
   uint32_t code = p["print_error"] | 0u;
@@ -250,6 +251,11 @@ bool BambuMqtt::parseReport(uint32_t len, PrinterState &st) {
     int id = -1;
     take(v["id"], id);
     if (id >= 254) st.setSpool(id, 0, v["tray_color"]);
+  }
+  if (st.active()) {
+    if (!wasActive) st.printColorKnown = false;      // a new print
+    uint16_t c;
+    if (st.filament(c)) { st.printColor = c; st.printColorKnown = true; }
   }
   st.pct = constrain(st.pct, 0, 100);
   if (st.gcode[0]) st.seen = true;

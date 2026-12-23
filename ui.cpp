@@ -218,7 +218,7 @@ static void printer(int slot, int x, int y, const Icon *p, const PrinterState *s
   bool busy = s && s->active(), moving = s && !strcmp(s->gcode, "RUNNING");
   bool failed = s && !strcmp(s->gcode, "FAILED"), won = s && !strcmp(s->gcode, "FINISH");
   uint16_t fil = YELLOW;
-  if (s) s->filament(fil);
+  if (s && s->printColorKnown) fil = s->printColor;
   fil = lifted(fil);
   if (failed) fil = mix(fil, TRACK, 3, 5);
   int tall = min(OBJ_H, p->plate - p->tip), high = (tall * pct + 50) / 100;
